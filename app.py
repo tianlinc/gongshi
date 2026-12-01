@@ -37,10 +37,20 @@ from license_utils import (
 )
 from _desktop_common import _read_version
 import rdm_config
+from new_timesheet_client import NewTimesheetClient, NewSystemError
 
 app = Flask(__name__)
 app.secret_key = b'rdm_timesheet_secret_key_2026'
 CORS(app)
+
+# ---------------------------------------------------------------------------
+# 系统切换开关（INSPUR-NEW）
+# ---------------------------------------------------------------------------
+# 公司工时系统已由老 RDM（10.111.36.3:2029，JSF）迁移到新系统
+# （10.111.36.3:8888，pig4cloud + Vue3 REST）。
+# 默认走新系统；设 TIMESHEET_SYSTEM=rdm 可临时回滚到 RDM 老链路。
+SYSTEM_MODE = (os.environ.get('TIMESHEET_SYSTEM') or 'new').strip().lower()
+CLIENT_CLASS = RDMClient if SYSTEM_MODE == 'rdm' else NewTimesheetClient
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s [%(levelname)s] %(message)s')
 log = logging.getLogger('gongshi')
@@ -1531,14 +1541,14 @@ def api_login():
     if not username or not password:
         return jsonify({'success': False, 'message': '用户名或密码不能为空'})
 
-    client = RDMClient()
+    client = CLIENT_CLASS()
     result = client.login(username, password)
 
     if result.get('success'):
         session['logged_in'] = True
         session['username'] = username
         clients[username] = client
-        print(f"[OK] 用户登录成功: {username}")
+        print(f"[OK] 用户登录成功: {username} system={SYSTEM_MODE}")
         return jsonify({'success': True, 'username': username})
 
     print(f"[X] 用户登录失败: {username} - {result.get('message')}")
@@ -1557,6 +1567,22 @@ def api_logout():
     return jsonify({'success': True})
 
 
+def _window_payload(client):
+    """
+    补填窗口信息（新系统才有；RDM 返回 None 由前端忽略）。
+
+    新系统的窗口由服务端系统参数 PJT_TIMESHEET_BACKFILL_DAYS 控制，
+    这里实时读出来带给前端，参数一调大工具立刻跟着放开，不需要发版。
+    """
+    if getattr(client, 'system', 'rdm') != 'new':
+        return None
+    try:
+        return client.get_window_info()
+    except Exception as e:      # noqa: BLE001
+        log.warning('[X] 读取补填窗口失败：%s', e)
+        return None
+
+
 @app.route('/api/tasks', methods=['GET'])
 def api_tasks():
     """拉取我的任务（缓存优先；?refresh=true 强制重新抓取）"""
@@ -1568,12 +1594,15 @@ def api_tasks():
             cache = client._load_cache()
             if cache:
                 print(f"[OK] 缓存命中 {len(cache['tasks'])} 条任务 user={client.username}")
-                return jsonify({'success': True, 'tasks': cache['tasks'], 'cached': True, 'cached_at': cache.get('cached_at', '')})
+                return jsonify({'success': True, 'tasks': cache['tasks'], 'cached': True,
+                                'cached_at': cache.get('cached_at', ''),
+                                'window': _window_payload(client)})
 
         tasks = client.get_my_tasks_http()
         client._write_cache(tasks)
         print(f"[OK] 拉取任务 {len(tasks)} 条 user={client.username}")
-        return jsonify({'success': True, 'tasks': tasks, 'cached': False})
+        return jsonify({'success': True, 'tasks': tasks, 'cached': False,
+                        'window': _window_payload(client)})
     except Exception as e:
         log.exception("[X] /api/tasks failed")
         return jsonify({'success': False,
@@ -1676,18 +1705,19 @@ def api_submit_day():
 
     client = get_client()
 
-    # ---- INSPUR-28：已填日期重复提交校验（防御性后端检查）----
-    try:
-        date_dt = datetime.strptime(date, "%Y-%m-%d")
-        year_month = date_dt.strftime("%Y-%m")
-        existing_before = client.get_month_existing(year_month, task_id=task_id)
-        if existing_before.get(date, {}).get('hour', 0) > 0:
-            return jsonify({
-                'success': False,
-                'message': f'该日期({date})已在RDM中填写过工时，不可重复提交',
-            })
-    except Exception as e:
-        log.warning("[X] INSPUR-28 提交前已填校验失败（不阻断提交）: %s", e)
+    # ---- INSPUR-28：已填日期重复提交校验（仅 RDM 链路；新系统由客户端自行判断草稿/已提交）----
+    if getattr(client, 'system', 'rdm') == 'rdm':
+        try:
+            date_dt = datetime.strptime(date, "%Y-%m-%d")
+            year_month = date_dt.strftime("%Y-%m")
+            existing_before = client.get_month_existing(year_month, task_id=task_id)
+            if existing_before.get(date, {}).get('hour', 0) > 0:
+                return jsonify({
+                    'success': False,
+                    'message': f'该日期({date})已在RDM中填写过工时，不可重复提交',
+                })
+        except Exception as e:
+            log.warning("[X] INSPUR-28 提交前已填校验失败（不阻断提交）: %s", e)
     result = client.submit_day(
         task_id=task_id,
         name=name,
@@ -1696,47 +1726,54 @@ def api_submit_day():
         hour=hour_f,
         completion_rate=completion_rate,
         week_start=week_start,
+        desc=(data.get('desc') or '').strip() if isinstance(data, dict) else '',
     )
 
     if result.get('success'):
         print(f"[OK] 提交工时 task={task_id} day={day_index} hour={hour_f}")
 
         # ---- 提交后一致性核对（INSPUR-22）----
+        # 仅 RDM 链路做工时/完成率比对：新系统不返回 completion 字段，
+        # 且提交后记录即为待审批态，核对只校验「工时」。
         verify_result = None
         try:
+            import time as _time
+            _time.sleep(0.3)  # 短暂等待写入生效
             date_dt = datetime.strptime(date, "%Y-%m-%d")
             year_month = date_dt.strftime("%Y-%m")
-            import time as _time
-            _time.sleep(0.3)  # 短暂等待 RDM 写入生效
             existing = client.get_month_existing(year_month, task_id=task_id)
             actual = existing.get(date, {'hour': 0.0, 'rate': 0})
             actual_hour = actual.get('hour', 0.0)
-            actual_rate = actual.get('rate', 0)
-
-            submitted_rate = completion_rate or 0
             hour_ok = abs(actual_hour - hour_f) < 0.01
-            rate_ok = (actual_rate == submitted_rate)
 
-            if hour_ok and rate_ok:
-                verify_result = {'verified': True}
+            if getattr(client, 'system', 'rdm') == 'rdm':
+                actual_rate = actual.get('rate', 0)
+                submitted_rate = completion_rate or 0
+                rate_ok = (actual_rate == submitted_rate)
+                if hour_ok and rate_ok:
+                    verify_result = {'verified': True}
+                else:
+                    diffs = []
+                    if not hour_ok:
+                        diffs.append(
+                            f"工时：提交 {_format_hour(hour_f)}h，"
+                            f"RDM 实际 {_format_hour(actual_hour)}h"
+                        )
+                    if not rate_ok:
+                        diffs.append(
+                            f"完成率：提交 {submitted_rate}%，"
+                            f"RDM 实际 {actual_rate}%"
+                        )
+                    verify_result = {'verified': False, 'diff': '；'.join(diffs)}
+                    log.warning(
+                        "[X] 一致性核对不匹配 date=%s task=%s: %s",
+                        date, task_id, verify_result['diff'],
+                    )
             else:
-                diffs = []
-                if not hour_ok:
-                    diffs.append(
-                        f"工时：提交 {_format_hour(hour_f)}h，"
-                        f"RDM 实际 {_format_hour(actual_hour)}h"
-                    )
-                if not rate_ok:
-                    diffs.append(
-                        f"完成率：提交 {submitted_rate}%，"
-                        f"RDM 实际 {actual_rate}%"
-                    )
-                verify_result = {'verified': False,
-                                 'diff': '；'.join(diffs)}
-                log.warning(
-                    "[X] 一致性核对不匹配 date=%s task=%s: %s",
-                    date, task_id, verify_result['diff'],
-                )
+                verify_result = ({'verified': True} if hour_ok
+                                 else {'verified': False,
+                                       'diff': f"工时：提交 {_format_hour(hour_f)}h，"
+                                               f"系统实际 {_format_hour(actual_hour)}h"})
         except Exception as e:
             log.warning("[X] 一致性核对异常: %s", e)
             verify_result = None  # 核对跳过，不阻断提交流程
@@ -1749,7 +1786,7 @@ def api_submit_day():
             'verify': verify_result,
         })
 
-    msg = result.get('message') or 'RDM 写入失败'
+    msg = result.get('message') or '工时写入失败'
     print(f"[X] 提交工时失败 task={task_id} day={day_index}: {msg}")
     return jsonify({'success': False, 'message': msg})
 
@@ -1867,6 +1904,10 @@ def api_team_logs(taskId):
             'count': len(logs),
             'stats': stats,
         })
+    except NewSystemError as e:
+        # 新系统没有「全员工时明细」接口，直接把原因告诉用户
+        print(f"[OK] 全员日报不可用 task={taskId}: {e}")
+        return jsonify({'success': False, 'message': str(e)})
     except RuntimeError:
         return jsonify({
             'success': False,
@@ -2338,32 +2379,38 @@ def api_update_channel():
 @app.route('/api/rdm-config', methods=['GET', 'POST'])
 def api_rdm_config():
     """
-    RDM 地址配置接口。
+    工时系统地址配置接口（按当前系统模式读写对应的地址）。
 
-    GET  — 获取当前 RDM 地址
-    POST — 保存 RDM 地址（需 JSON body: {"url": "http://..."}）
+    GET  — 获取当前系统地址
+    POST — 保存系统地址（需 JSON body: {"url": "http://..."}）
     """
+    use_new = SYSTEM_MODE != 'rdm'
+    get_url = rdm_config.get_new_base_url if use_new else rdm_config.get_rdm_base_url
+    set_url = rdm_config.set_new_base_url if use_new else rdm_config.set_rdm_base_url
+
     if request.method == 'GET':
-        url = rdm_config.get_rdm_base_url()
-        return jsonify({'success': True, 'url': url})
+        return jsonify({'success': True, 'url': get_url(), 'system': SYSTEM_MODE})
     elif request.method == 'POST':
         data = request.get_json(silent=True) or {}
         url = (data.get('url') or '').strip()
         if not url:
-            return jsonify({'success': False, 'message': 'RDM 地址不能为空'})
+            return jsonify({'success': False, 'message': '系统地址不能为空'})
         # 简单的 URL 格式校验
         if not url.startswith('http://') and not url.startswith('https://'):
-            return jsonify({'success': False, 'message': 'RDM 地址必须以 http:// 或 https:// 开头'})
-        rdm_config.set_rdm_base_url(url)
-        print(f"[OK] RDM 地址已更新: {url}")
-        return jsonify({'success': True, 'url': url, 'message': 'RDM 地址已保存'})
+            return jsonify({'success': False, 'message': '系统地址必须以 http:// 或 https:// 开头'})
+        set_url(url)
+        print(f"[OK] 系统地址已更新: {url} system={SYSTEM_MODE}")
+        return jsonify({'success': True, 'url': url, 'message': '系统地址已保存'})
 
 
 @app.route('/api/rdm-config/reset', methods=['POST'])
 def api_rdm_config_reset():
-    """恢复默认 RDM 地址"""
-    url = rdm_config.reset_rdm_base_url()
-    return jsonify({'success': True, 'url': url, 'message': '已恢复默认 RDM 地址'})
+    """恢复默认系统地址"""
+    if SYSTEM_MODE != 'rdm':
+        url = rdm_config.reset_new_base_url()
+    else:
+        url = rdm_config.reset_rdm_base_url()
+    return jsonify({'success': True, 'url': url, 'message': '已恢复默认系统地址'})
 
 
 @app.route('/api/rdm-config/check', methods=['POST'])
@@ -2384,13 +2431,14 @@ def api_rdm_config_check():
     data = request.get_json(silent=True) or {}
     target_url = (data.get('url') or '').strip()
     if not target_url:
-        target_url = rdm_config.get_rdm_base_url()
+        target_url = (rdm_config.get_new_base_url() if SYSTEM_MODE != 'rdm'
+                      else rdm_config.get_rdm_base_url())
 
     if not target_url.startswith('http://') and not target_url.startswith('https://'):
         return jsonify({
             'success': False,
             'reachable': False,
-            'message': '无效的 RDM 地址',
+            'message': '无效的系统地址',
         })
 
     import time as _time

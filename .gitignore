@@ -21,3 +21,7 @@ service_installer/build/
 # Generated HAR analysis output files
 tools/har_analysis_output.txt
 tools/har_entries_*_full.txt
+
+# 抓包文件含可反解的登录密码与有效 token，禁止入库
+新系统任务列表.har
+*.har.tmp

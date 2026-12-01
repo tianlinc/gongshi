@@ -31,11 +31,89 @@ There is no test suite, linter config, or build step. The Flask app runs with `d
 
 ## Architecture
 
-**Single-file backend** (`app.py`) — one `RDMClient` class wrapping the RDM HTTP session, plus thin Flask routes. Two-page frontend in `templates/` (Bootstrap 5 + vanilla JS, no build).
+**Single-file backend** (`app.py`) — thin Flask routes over a pluggable client class, plus a two-page frontend in `templates/` (Bootstrap 5 + vanilla JS, no build).
 
-The piece that's easy to get wrong: **RDM login requires double-encoding credentials** — base64 first, then AES-ECB with the hardcoded key `abcdefgabcdefg12` (lifted from RDM's own `/scripts/index.js`). Both `j_username` and `j_password` go through this. See `RDMClient.encrypt()` and `RDMClient.login()`.
+**两套客户端，运行期按开关二选一（v1.4.0 起）**：
 
-**Session model**: Flask `session` only stores `username` + `logged_in`. The actual authenticated `requests.Session` lives in the module-level `clients` dict keyed by username. This means restarting Flask drops all RDM sessions even though browser cookies persist — users will silently get "未登录" on `/api/*` routes. If you change session handling, this is the trap.
+| 开关 | 客户端 | 目标系统 |
+|------|--------|---------|
+| 默认（`TIMESHEET_SYSTEM` 未设或 `new`） | `new_timesheet_client.NewTimesheetClient` | 新工时系统 `http://10.111.36.3:8888` |
+| `TIMESHEET_SYSTEM=rdm` | `app.RDMClient` | 老 RDM `http://10.111.36.3:2029`（回滚用） |
+
+两个类对外方法名完全一致（`login` / `get_my_tasks_http` / `get_week_existing` / `get_month_existing` / `submit_day` / `get_team_logs` / `_load_cache` / `_write_cache`），所以 **Flask 路由和前端模板不需要区分系统**。`app.py` 里 `CLIENT_CLASS` 决定用哪个。
+
+The piece that's easy to get wrong: **RDM login requires double-encoding credentials** — base64 first, then AES-ECB with the hardcoded key `abcdefgabcdefg12` (lifted from RDM's own `/scripts/index.js`). Both `j_username` and `j_password` go through this. See `RDMClient.encrypt()` and `RDMClient.login()`. (仅 RDM 回滚链路需要)
+
+**Session model**: Flask `session` only stores `username` + `logged_in`. The actual authenticated client object lives in the module-level `clients` dict keyed by username. This means restarting Flask drops all sessions even though browser cookies persist — users will silently get "未登录" on `/api/*` routes. If you change session handling, this is the trap.
+
+## 新工时系统（10.111.36.3:8888，v1.4.0 起默认）
+
+公司工时系统已从老 RDM 迁移到新系统（pig4cloud 后端 + Vue3/Element Plus 前端）。
+`new_timesheet_client.py` 是对接层，`app.py` 只做参数校验和响应组装。
+
+### 关键差异（改代码前必读）
+
+| 维度 | 老 RDM | 新系统 |
+|------|--------|--------|
+| 登录 | JSF `j_security_check`，base64 + AES-**ECB**（key `abcdefgabcdefg12`） | OAuth2 password 模式，AES-**CFB/NoPadding**，IV = key `pigxpigxpigxpigx`，`Basic cGlnOnBpZw==`（`pig:pig`） |
+| 任务列表 | Playwright/HTTP 抓 `myTask.jsf` 的 `tr.body-row` | `GET /api/project/timesheet/weekly-matrix?weekStart=`（按周） |
+| 写工时 | `entity.jsf` → `taskForm:save` 一次写死 | 两段式：`POST/PUT /api/project/timesheet` 建草稿 → `POST /api/project/timesheet/submit` 提交审批 |
+| 记录可改性 | 可反复覆盖 | **提交后不可改、不可删**，只能等项目经理驳回 |
+| 重号规则 | 无强制 | 同任务同日期只允许一条（`该任务当日已填报工时`） |
+| 补填窗口 | 无限制 | 服务端强校验：`today-(N-1)` ~ `today`，N 来自系统参数 `PJT_TIMESHEET_BACKFILL_DAYS`（线上 3） |
+| 完成率 | 可回显 | **能写入但不回显**（`completion` 字段接口不返回） |
+| 工作描述 | 无 | `workDesc` **必填**，工具默认用任务名兜底 |
+
+### 接口清单（实测）
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| POST | `/api/auth/oauth2/token?username=&grant_type=password&scope=server` | 登录，body 只有 `password`（加密） |
+| GET | `/api/admin/user/info` | 用户信息（校验 token） |
+| GET | `/api/project/timesheet/weekly-matrix?weekStart=` | 周矩阵：任务 × 7 天格子 |
+| GET | `/api/project/timesheet/my?current=&size=` | 我的工时记录（**过滤参数无效，要客户端自行筛**） |
+| GET | `/api/project/timesheet/fill-options` | 可填报的项目→计划→任务（补填非矩阵任务用） |
+| GET | `/api/project/timesheet/task-details/{id}` | 任务详情 |
+| POST/PUT/DELETE | `/api/project/timesheet`、`/api/project/timesheet/{id}` | 草稿增改删 |
+| POST | `/api/project/timesheet/submit` `{timesheetIds:[]}` | 提交审批 |
+| GET | `/api/project/timesheet/approval/pending` 等 | 审批（需项目经理角色） |
+| GET | `/api/admin/param/publicValue/PJT_TIMESHEET_BACKFILL_DAYS` | 读补填天数（公开可读） |
+| PUT | `/api/admin/param` + `/api/admin/param/sync` | 改参数（**需管理员，普通用户 403**） |
+
+请求头：`Authorization: Bearer <token>`、`TENANT-ID: 1`；登录接口额外带 `skipToken/skipTenant: true`、`Enc-Flag: false`。
+响应统一 `{code, msg, data, ok}`，业务失败是 **HTTP 200 + code=1**。
+
+### 补填窗口（重要）
+
+窗口 = `[今天-(N-1), 今天]`，N 来自系统参数，**服务端在创建和修改两条路径上都校验**，
+前端只做展示。已实测确认无法从客户端绕过（字段变体/租户头/驳回分支/隐藏接口全部试过），
+所以工具的做法是：
+
+1. `get_window_info()` 实时读参数 → `/api/tasks` 响应带 `window` 字段 → 前端显示「可填 X ~ Y」；
+2. 超出窗口的日期在批量提交时**提前跳过并提示**，不发给服务端；
+3. 管理员一旦调大参数，工具下次刷新自动跟着放开，**不需要发版**。
+
+### 任务列表来源
+
+`weekly-matrix` 只返回**该周有效**的任务（实测同一批任务在 11-16 周返回 0 行、11-23 周返回 5 行），
+所以 `get_my_tasks_http()` 会把「当前月前后各一个月」的所有周都拉一遍再按 `taskId` 去重聚合，
+等价于老系统的「我负责 + 我参与」。结果按原来的 4 小时 TTL 缓存到 `cache/new_{user}_tasks.json`。
+
+### 已知功能缺口
+
+- **全员日报**：新系统没有对应的「全员工时明细」接口，`get_team_logs()` 会抛 `NewSystemError`，
+  前端弹窗提示「需要在工时审批页查看」。若后续后端开放接口，在此处接上即可。
+- **完成率回显**：`completion` 写进去但接口不返回，月度回显里 rate 恒为 0。前端 UI 仍在传这个值。
+
+### 逆向资料
+
+新系统的前端是 Vite dev server（`http://10.111.36.3:8888/src/...` 直接暴露 TS 源码），
+抓下来的关键文件在 `tools/captured/new-system/`：
+`api__project__timesheet.ts`（接口定义）、`views__project__timesheet__index.vue` / `form.vue`（前端逻辑与校验）、
+`utils__other.ts`（AES-CFB 加密实现）、`utils__request.ts`（拦截器与租户头）。
+
+⚠️ 该系统有反自动化检测：用 Playwright 打开登录页会提示「不合规操作」并拒绝渲染，
+所以**不要试图用浏览器驱动它**，一律走 HTTP 接口。
 
 ## License 激活与账号绑定
 

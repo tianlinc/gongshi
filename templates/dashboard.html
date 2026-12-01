@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RDM 工时填报系统</title>
+    <title>工时填报系统</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css" rel="stylesheet">
     <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
@@ -33,13 +33,13 @@
                 </div>
             </div>
             <button class="btn btn-sm btn-outline-light nav-header-btn" id="syncBtn"
-                    title="从 RDM 同步任务列表，并自动更新节假日数据">
+                    title="从工时系统同步任务列表，并自动更新节假日数据">
                 <i class="bi bi-arrow-repeat"></i> 同步
             </button>
             <span id="cacheInfo" style="color:rgba(255,255,255,0.65);font-size:11px;white-space:nowrap;"></span>
         </div>
 
-        <!-- 右侧区域：分割线 → 关于 → License → RDM链接 → 分割线 → 用户名+退出 -->
+        <!-- 右侧区域：分割线 → 关于 → License → 系统链接 → 分割线 → 用户名+退出 -->
         <div class="d-flex align-items-center ms-auto gap-1">
             <span class="header-divider"></span>
             <button class="btn btn-sm btn-outline-light nav-header-btn btn-about" id="aboutBtn"
@@ -51,9 +51,9 @@
                     title="License 信息">
                 <i class="bi bi-shield-check"></i> License
             </button>
-            <a class="btn btn-sm btn-outline-light nav-header-btn" href="http://10.111.36.3:2029"
-               target="_blank" title="打开 RDM 管理平台">
-                <i class="bi bi-box-arrow-up-right"></i> RDM
+            <a class="btn btn-sm btn-outline-light nav-header-btn" href="http://10.111.36.3:8888"
+               target="_blank" title="打开工时系统">
+                <i class="bi bi-box-arrow-up-right"></i> 工时系统
             </a>
             <span class="header-divider"></span>
             <div class="d-flex align-items-center" id="userGroup">
@@ -80,6 +80,7 @@
                 <i class="bi bi-chevron-right"></i>
             </button>
             <span class="badge-current" id="monthBadge" style="display:none;">本月</span>
+            <span class="badge-current" id="windowHint" style="display:none;"></span>
         </div>
     </div>
 
@@ -175,6 +176,11 @@
                                    id="bulkRate" step="1" min="0" max="100" value="80" placeholder="可空">
                             <span class="bulk-suffix">%</span>
                         </div>
+                        <div class="bulk-row">
+                            <label>工作描述</label>
+                            <input type="text" class="form-control form-control-sm" id="workDescInput"
+                                   placeholder="默认用任务名" maxlength="200">
+                        </div>
                         <div class="d-grid gap-1 mt-2">
                             <button class="btn btn-sm btn-outline-primary" id="bulkFillBtn"
                                     title="只填工作日，周末空白会被清空">
@@ -261,7 +267,7 @@
                 </div>
                 <div class="pending-list">
                     <i class="bi bi-exclamation-triangle"></i>
-                    <strong>后续 <span id="failPendingCount">0</span> 天未提交，请手动到 RDM 处理：</strong>
+                    <strong>后续 <span id="failPendingCount">0</span> 天未提交，请手动到工时系统处理：</strong>
                     <ul id="failPendingList"></ul>
                 </div>
                 <p class="text-muted mt-3" style="font-size:13px;">
@@ -271,8 +277,8 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-primary"
-                        onclick="window.open('http://10.111.36.3:2029', '_blank')">
-                    <i class="bi bi-box-arrow-up-right"></i> 打开 RDM 网页
+                        onclick="window.open('http://10.111.36.3:8888', '_blank')">
+                    <i class="bi bi-box-arrow-up-right"></i> 打开工时系统
                 </button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">我知道了</button>
             </div>
@@ -575,7 +581,8 @@
         tasksCachedAt: null,
         isSubmitting: false,
         cancelSubmit: false,
-        holidays: {}          // {"MM-DD": {holiday:bool, name:str}, ...}
+        holidays: {},         // {"MM-DD": {holiday:bool, name:str}, ...}
+        window: null          // {days, earliest, latest}：新系统补填窗口
     };
 
     // ===== 初始化 =====
@@ -609,6 +616,12 @@
     function dateStrToMonday(dateStr) {
         const [y, m, d] = dateStr.split('-').map(Number);
         return getWeekMonday(new Date(y, m - 1, d));
+    }
+
+    // 工作描述：新系统 workDesc 必填，留空时后端会用任务名兜底
+    function workDescValue() {
+        const el = document.getElementById('workDescInput');
+        return el ? (el.value || '').trim() : '';
     }
 
     function getMonthRange() {
@@ -691,6 +704,14 @@
         document.getElementById('bulkLadder').addEventListener('change', onLadderToggle);
         document.getElementById('bulkLadderTarget').addEventListener('input', updateLadderHint);
 
+        // 工作描述：新系统必填，默认用任务名；用户填过就记住
+        const descInput = document.getElementById('workDescInput');
+        if (descInput) {
+            descInput.value = localStorage.getItem('gongshi_work_desc') || '';
+            descInput.addEventListener('input',
+                () => localStorage.setItem('gongshi_work_desc', descInput.value));
+        }
+
         // 初始化阶梯比例 tooltip
         new bootstrap.Tooltip(document.getElementById('ladderHelpIcon'));
 
@@ -744,9 +765,30 @@
         state.tasks = resp.tasks || [];
         state.tasksCached = resp.cached || false;
         state.tasksCachedAt = resp.cached_at || null;
+        state.window = resp.window || null;
+        updateWindowHint();
         updateCacheUI();
         renderTaskDropdown();
         return true;
+    }
+
+    // ===== 补填窗口提示（新系统服务端只允许最近 N 天）=====
+    function updateWindowHint() {
+        const el = document.getElementById('windowHint');
+        if (!el) return;
+        const w = state.window;
+        if (!w) {
+            el.style.display = 'none';
+            return;
+        }
+        el.style.display = 'inline-block';
+        el.textContent = '可填 ' + w.earliest + ' ~ ' + w.latest;
+        el.style.background = '#fff4e5';
+        el.style.color = '#a35d00';
+        el.style.borderColor = '#ffd8a8';
+        el.title = '新系统只允许填报最近 ' + w.days + ' 天（含今天）的工时，'
+            + '窗口外会被服务端拒绝。如需补更早的工时，需要管理员调大系统参数 '
+            + 'PJT_TIMESHEET_BACKFILL_DAYS。';
     }
 
     // ===== 自定义任务下拉 =====
@@ -897,7 +939,7 @@
             }
             await refreshMonth();
         }
-        toast('已从 RDM 同步 ' + (resp.tasks ? resp.tasks.length : 0) + ' 个任务', 'success');
+        toast('已从工时系统同步 ' + (resp.tasks ? resp.tasks.length : 0) + ' 个任务', 'success');
 
         // 同步节假日（静默）
         syncHolidaysSilent();
@@ -1115,7 +1157,7 @@
                 el.style.display = '';
                 el.className = 'calendar-status info';
                 el.innerHTML = '<i class="bi bi-check-circle"></i> 已回填 ' + state.yearMonth +
-                               ' RDM 中 ' + rdmCount + ' 天已有工时（绿色标记）';
+                               ' 系统中 ' + rdmCount + ' 天已有工时（绿色标记）';
             } else {
                 el.style.display = 'none';
             }
@@ -1126,7 +1168,7 @@
             el.style.display = '';
             el.className = 'calendar-status info';
             el.innerHTML = '<i class="bi bi-check-circle"></i> 已回填 ' + state.yearMonth +
-                           ' RDM 中 ' + rdmCount + ' 天已有工时（绿色标记）';
+                           ' 系统中 ' + rdmCount + ' 天已有工时（绿色标记）';
             return;
         }
 
@@ -1204,6 +1246,7 @@
         const todayStr = fmtDate(new Date());
 
         let skippedRdmCount = 0;
+        let outOfWindowCount = 0;
 
         for (const dateStr in state.monthData) {
             if (dateStr < first || dateStr > last) continue;
@@ -1217,6 +1260,13 @@
                 continue;
             }
 
+            // 新系统补填窗口外：服务端必拒，提前跳过避免整批中断
+            if (state.window &&
+                (dateStr < state.window.earliest || dateStr > state.window.latest)) {
+                outOfWindowCount++;
+                continue;
+            }
+
             queue.push({
                 date: dateStr,
                 hour: entry.hour,
@@ -1225,7 +1275,11 @@
         }
 
         if (skippedRdmCount > 0) {
-            toast('已跳过 ' + skippedRdmCount + ' 天 RDM 已填记录', 'info');
+            toast('已跳过 ' + skippedRdmCount + ' 天系统已填记录', 'info');
+        }
+        if (outOfWindowCount > 0) {
+            toast('已跳过 ' + outOfWindowCount + ' 天超出补填窗口（可填 '
+                + state.window.earliest + ' ~ ' + state.window.latest + '）', 'warn', 5000);
         }
 
         if (queue.length === 0) {
@@ -1288,7 +1342,7 @@
         // 一致性核对警告
         if (_verifyIssues.length > 0) {
             setTimeout(() => {
-                toast('⚠ 共 ' + _verifyIssues.length + ' 天提交数据与 RDM 记录不一致，请手动核对', 'warn', 5000);
+                toast('⚠ 共 ' + _verifyIssues.length + ' 天提交数据与系统记录不一致，请手动核对', 'warn', 5000);
             }, 1200);
         }
         renderCalendar();
@@ -1305,6 +1359,7 @@
             date: day.date,
             hour: day.hour,
             completion_rate: day.rate,
+            desc: workDescValue(),
             plan_start: task ? (task.plan_start || '') : '',
             plan_end: task ? (task.plan_end || '') : ''
         };
@@ -1321,7 +1376,7 @@
 
     // ===== 清空 =====
     function clearAllInputs() {
-        if (!confirm('确定清空本月所有手动输入吗？（RDM 已有记录不受影响）')) return;
+        if (!confirm('确定清空本月所有手动输入吗？（系统已有记录不受影响）')) return;
 
         const newData = {};
         for (const dateStr in state.monthData) {
@@ -1361,7 +1416,7 @@
         const icon = document.getElementById('ladderHelpIcon');
         let hint = '阶梯比例：' + first + ' 为 2%，' + last + ' 为 ' + target + '%，中间线性递增';
         if (maxRdm > 0) {
-            hint += '<br>注意：RDM 已有 max ' + maxRdm + '%，目标不可低于此值';
+            hint += '<br>注意：系统已有 max ' + maxRdm + '%，目标不可低于此值';
         }
         hint += ' ；小时数取批量填充的设定值';
 
@@ -1407,7 +1462,7 @@
             // 校验：目标百分比不能小于 RDM 已有完成率
             const maxRdmRate = getMaxRdmRate();
             if (ladderTarget < maxRdmRate) {
-                toast('目标百分比（' + ladderTarget + '%）不能小于 RDM 已有完成率（' + maxRdmRate + '%）', 'warn');
+                toast('目标百分比（' + ladderTarget + '%）不能小于系统已有完成率（' + maxRdmRate + '%）', 'warn');
                 return;
             }
             // 校验：目标不能超过 100%

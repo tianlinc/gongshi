@@ -1,5 +1,5 @@
 /* ============================================================
- * RDM 工时填报系统 · 公共脚本（v2 真实接入版）
+ * 工时填报系统 · 公共脚本（v2 真实接入版）
  *
  * 本文件提供：
  *  - 日期 / ISO 周工具
@@ -222,13 +222,13 @@ function formatCachedTime(isoStr) {
 }
 
 /* ============================================================
- * RDM 全局地址配置（文件持久化，通过后端 API 读写）
+ * 工时系统全局地址配置（文件持久化，通过后端 API 读写）
  * ============================================================ */
 
-const RDM_DEFAULT_URL = 'http://10.111.36.3:2029';
+const RDM_DEFAULT_URL = 'http://10.111.36.3:8888';
 let _rdmBaseUrlCache = RDM_DEFAULT_URL;
 
-/** 从后端拉取 RDM 地址并缓存（异步），返回地址字符串 */
+/** 从后端拉取工时系统地址并缓存（异步），返回地址字符串 */
 async function getRdmBaseUrl() {
     try {
         const resp = await fetch('/api/rdm-config', { method: 'GET', credentials: 'same-origin' });
