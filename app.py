@@ -50,7 +50,6 @@ CORS(app)
 # （10.111.36.3:8888，pig4cloud + Vue3 REST）。
 # 默认走新系统；设 TIMESHEET_SYSTEM=rdm 可临时回滚到 RDM 老链路。
 SYSTEM_MODE = (os.environ.get('TIMESHEET_SYSTEM') or 'new').strip().lower()
-CLIENT_CLASS = RDMClient if SYSTEM_MODE == 'rdm' else NewTimesheetClient
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s [%(levelname)s] %(message)s')
 log = logging.getLogger('gongshi')
@@ -1331,6 +1330,17 @@ class RDMClient:
             except Exception as e:
                 log.exception("[X] submit_day error")
                 return {'success': False, 'message': f'RDM 写入失败：{str(e)}'}
+
+
+# ===========================================================================
+# 客户端选择（必须放在 RDMClient 定义之后）
+# ---------------------------------------------------------------------------
+# 注意：不能写在文件头部——`RDMClient if SYSTEM_MODE == 'rdm' else ...` 虽然
+# 是惰性求值（默认 new 分支不会 NameError），但一旦设 TIMESHEET_SYSTEM=rdm
+# 回滚就会在 import 阶段炸掉，等于把回滚链路废了。
+# ===========================================================================
+
+CLIENT_CLASS = RDMClient if SYSTEM_MODE == 'rdm' else NewTimesheetClient
 
 
 # ===========================================================================

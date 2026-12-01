@@ -46,6 +46,13 @@ jobs:
         run: python tools/test_new_client_mock.py
       - name: Run end-to-end tests against local mock
         run: python tools/test_end_to_end.py
+      - name: Verify both system modes import cleanly
+        shell: bash
+        run: |
+          # 回滚链路必须可用：TIMESHEET_SYSTEM=rdm 时不能因类定义顺序炸掉
+          python -c "import app; assert app.CLIENT_CLASS.__name__ == 'NewTimesheetClient', app.CLIENT_CLASS"
+          TIMESHEET_SYSTEM=rdm python -c "import app; assert app.CLIENT_CLASS.__name__ == 'RDMClient', app.CLIENT_CLASS"
+          echo "[OK] both modes import"
 
   # ==========================================================
   #  ISCC 编译检查 — 每次 push/PR 到 main 都跑
