@@ -115,6 +115,18 @@ The piece that's easy to get wrong: **RDM login requires double-encoding credent
 ⚠️ 该系统有反自动化检测：用 Playwright 打开登录页会提示「不合规操作」并拒绝渲染，
 所以**不要试图用浏览器驱动它**，一律走 HTTP 接口。
 
+### 测试（v1.4.0 新增）
+
+项目原本没有测试。对接层迁移时补了两层，都在 `tools/` 下，**全部本地回环、不碰真实系统**：
+
+| 脚本 | 层次 | 跑什么 |
+|------|------|--------|
+| `tools/test_new_client_mock.py` | 单元 | 打桩 `_request`，验证窗口计算、任务聚合去重、草稿+submit、已提交拦截、批量请求次数、驳回后可改 |
+| `tools/test_end_to_end.py` | 端到端 | 起 `tools/mock_new_system.py`（真解密密码、真校验窗口/重复/状态），走 Flask `/api/login` → `/api/tasks` → `/api/timesheet-month` → `/api/submit-day` 全链路 |
+| `tools/test_new_client.py` | 联调 | 需 `NEW_TOKEN`，直接打真实系统（只读 + 建草稿后立即删除） |
+
+CI 的 `unit-tests` job 会跑前两个（每次 push/PR），不参与 `create-release` 的 `needs`。
+
 ## License 激活与账号绑定
 
 **INSPUR-48 完成（2026-06-25）：** License 模块实现完整的激活→校验→账号绑定闭环，基于 HMAC-SHA256 签名 + Base64(JSON) 格式，由老王确认算法方案。

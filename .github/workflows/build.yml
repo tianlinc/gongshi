@@ -28,8 +28,10 @@ permissions:
 jobs:
 
   # ==========================================================
-  #  离线回归测试 — 新系统对接层（不联网、不写真实数据）
-  #  new_timesheet_client.py 的窗口校验/任务聚合/提交链路打桩验证
+  #  回归测试 — 新系统对接层 + 端到端联调
+  #  1) 打桩测试：窗口校验/任务聚合/提交链路
+  #  2) 端到端：起本地 mock 工时系统，跑 登录->取任务->提交->回显 全链路
+  #  （全部本地回环，不接触真实系统、不写真实数据）
   # ==========================================================
   unit-tests:
     runs-on: ubuntu-latest
@@ -39,9 +41,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install minimal dependencies
-        run: pip install requests pycryptodome
+        run: pip install requests pycryptodome flask flask-cors beautifulsoup4
       - name: Run offline regression tests
         run: python tools/test_new_client_mock.py
+      - name: Run end-to-end tests against local mock
+        run: python tools/test_end_to_end.py
 
   # ==========================================================
   #  ISCC 编译检查 — 每次 push/PR 到 main 都跑
