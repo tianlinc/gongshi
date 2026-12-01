@@ -1308,6 +1308,19 @@
 
         queue.sort((a, b) => a.date.localeCompare(b.date));
 
+        // 新系统提交即送审、不可撤回：动手前明确确认一次（老 RDM 可反复覆盖，语义不同）
+        if (state.window) {
+            const dates = queue.map(d => d.date).join('、');
+            const ok = confirm(
+                '即将提交 ' + queue.length + ' 天工时到工时系统：\n' + dates +
+                '\n\n⚠ 提交后进入审批流，既不能修改也不能删除，只能等项目经理驳回。\n' +
+                '确认数字无误后再继续。');
+            if (!ok) {
+                state.isSubmitting = false;
+                return;
+            }
+        }
+
         openProgressModal(queue);
 
         let doneCount = 0;

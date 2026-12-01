@@ -1,6 +1,6 @@
 {
-  "cached_at": "2026-07-11T00:26:19.900674",
-  "expires_at": "2026-07-12T00:26:19.900674",
+  "cached_at": "2026-12-01T11:17:39.531689",
+  "expires_at": "2026-12-02T11:17:39.531689",
   "year": "2026",
   "count": 39,
   "holidays": {
@@ -9,7 +9,7 @@
       "name": "元旦",
       "wage": 3,
       "date": "2026-01-01",
-      "rest": 12
+      "rest": 31
     },
     "01-02": {
       "holiday": true,
@@ -31,8 +31,7 @@
       "wage": 1,
       "after": true,
       "target": "元旦",
-      "date": "2026-01-04",
-      "rest": 1
+      "date": "2026-01-04"
     },
     "02-14": {
       "holiday": false,
@@ -41,86 +40,77 @@
       "after": false,
       "target": "春节",
       "date": "2026-02-14",
-      "rest": 4
+      "rest": 6
     },
     "02-15": {
       "holiday": true,
       "name": "春节",
       "wage": 2,
       "date": "2026-02-15",
-      "rest": 5
+      "rest": 7
     },
     "02-16": {
       "holiday": true,
       "name": "除夕",
       "wage": 3,
-      "date": "2026-02-16",
-      "rest": 1
+      "date": "2026-02-16"
     },
     "02-17": {
       "holiday": true,
       "name": "初一",
       "wage": 3,
-      "date": "2026-02-17",
-      "rest": 1
+      "date": "2026-02-17"
     },
     "02-18": {
       "holiday": true,
       "name": "初二",
       "wage": 3,
-      "date": "2026-02-18",
-      "rest": 1
+      "date": "2026-02-18"
     },
     "02-19": {
       "holiday": true,
       "name": "初三",
       "wage": 3,
-      "date": "2026-02-19",
-      "rest": 1
+      "date": "2026-02-19"
     },
     "02-20": {
       "holiday": true,
       "name": "初四",
       "wage": 2,
-      "date": "2026-02-20",
-      "rest": 1
+      "date": "2026-02-20"
     },
     "02-21": {
       "holiday": true,
       "name": "初五",
       "wage": 2,
-      "date": "2026-02-21",
-      "rest": 1
+      "date": "2026-02-21"
     },
     "02-22": {
       "holiday": true,
       "name": "初六",
       "wage": 2,
-      "date": "2026-02-22",
-      "rest": 1
+      "date": "2026-02-22"
     },
     "02-23": {
       "holiday": true,
       "name": "初七",
       "wage": 2,
-      "date": "2026-02-23",
-      "rest": 1
+      "date": "2026-02-23"
     },
     "02-28": {
       "holiday": false,
       "name": "春节后补班",
       "wage": 1,
-      "target": "春节",
       "after": true,
-      "date": "2026-02-28",
-      "rest": 3
+      "target": "春节",
+      "date": "2026-02-28"
     },
     "04-04": {
       "holiday": true,
       "name": "清明节",
       "wage": 2,
       "date": "2026-04-04",
-      "rest": 14
+      "rest": 23
     },
     "04-05": {
       "holiday": true,
@@ -133,43 +123,37 @@
       "holiday": true,
       "name": "清明节",
       "wage": 2,
-      "date": "2026-04-06",
-      "rest": 1
+      "date": "2026-04-06"
     },
     "05-01": {
       "holiday": true,
       "name": "劳动节",
       "wage": 3,
-      "date": "2026-05-01",
-      "rest": 11
+      "date": "2026-05-01"
     },
     "05-02": {
       "holiday": true,
       "name": "劳动节",
       "wage": 3,
-      "date": "2026-05-02",
-      "rest": 1
+      "date": "2026-05-02"
     },
     "05-03": {
       "holiday": true,
       "name": "劳动节",
       "wage": 2,
-      "date": "2026-05-03",
-      "rest": 1
+      "date": "2026-05-03"
     },
     "05-04": {
       "holiday": true,
       "name": "劳动节",
       "wage": 2,
-      "date": "2026-05-04",
-      "rest": 1
+      "date": "2026-05-04"
     },
     "05-05": {
       "holiday": true,
       "name": "劳动节",
       "wage": 2,
-      "date": "2026-05-05",
-      "rest": 1
+      "date": "2026-05-05"
     },
     "05-09": {
       "holiday": false,
@@ -177,8 +161,7 @@
       "wage": 1,
       "after": true,
       "target": "劳动节",
-      "date": "2026-05-09",
-      "rest": 1
+      "date": "2026-05-09"
     },
     "06-19": {
       "holiday": true,
@@ -191,52 +174,48 @@
       "holiday": true,
       "name": "端午节",
       "wage": 2,
-      "date": "2026-06-20",
-      "rest": 1
+      "date": "2026-06-20"
     },
     "06-21": {
       "holiday": true,
       "name": "端午节",
       "wage": 2,
-      "date": "2026-06-21",
-      "rest": 1
+      "date": "2026-06-21"
     },
     "09-20": {
       "holiday": false,
-      "name": "中秋节前补班",
-      "after": false,
+      "name": "国庆节前补班",
       "wage": 1,
-      "target": "中秋节",
+      "after": false,
+      "target": "国庆节",
       "date": "2026-09-20",
-      "rest": 72
+      "rest": 50
     },
     "09-25": {
       "holiday": true,
       "name": "中秋节",
       "wage": 3,
       "date": "2026-09-25",
-      "rest": 77
+      "rest": 55
     },
     "09-26": {
       "holiday": true,
       "name": "中秋节",
       "wage": 2,
-      "date": "2026-09-26",
-      "rest": 1
+      "date": "2026-09-26"
     },
     "09-27": {
       "holiday": true,
       "name": "中秋节",
       "wage": 2,
-      "date": "2026-09-27",
-      "rest": 1
+      "date": "2026-09-27"
     },
     "10-01": {
       "holiday": true,
       "name": "国庆节",
       "wage": 3,
       "date": "2026-10-01",
-      "rest": 3
+      "rest": 2
     },
     "10-02": {
       "holiday": true,
@@ -263,8 +242,7 @@
       "holiday": true,
       "name": "国庆节",
       "wage": 2,
-      "date": "2026-10-05",
-      "rest": 1
+      "date": "2026-10-05"
     },
     "10-06": {
       "holiday": true,
@@ -282,11 +260,12 @@
     },
     "10-10": {
       "holiday": false,
-      "after": true,
-      "wage": 1,
       "name": "国庆节后补班",
+      "wage": 1,
+      "after": true,
       "target": "国庆节",
-      "date": "2026-10-10"
+      "date": "2026-10-10",
+      "rest": 2
     }
   }
 }
