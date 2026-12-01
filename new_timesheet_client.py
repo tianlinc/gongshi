@@ -68,6 +68,7 @@ RECORD_STATUS_TEXT = {
 
 TASK_CACHE_TTL = 4 * 3600       # 与 RDM 版一致：任务缓存 4 小时
 WINDOW_CACHE_TTL = 600          # 补填天数缓存 10 分钟
+RECORD_CACHE_TTL = 15           # 记录列表进程内缓存（批量提交期间复用）
 
 
 class NewSystemError(RuntimeError):
@@ -114,6 +115,8 @@ class NewTimesheetClient:
         self._window_days = None
         self._window_ts = 0.0
         self._record_cache = {}      # (task_id, date) -> record，submit_day 内复用
+        self._all_records = None     # 全量记录短缓存，避免批量提交时反复拉列表
+        self._all_records_ts = 0.0
 
     # ------------------------------------------------------------------
     # 加密 / 登录
@@ -375,8 +378,18 @@ class NewTimesheetClient:
     # ------------------------------------------------------------------
     # 已填工时回显
     # ------------------------------------------------------------------
-    def _fetch_all_records(self):
-        """拉取当前用户全部工时记录（接口不支持过滤，按页取全量）。"""
+    def _fetch_all_records(self, force=False):
+        """
+        拉取当前用户全部工时记录（接口不支持过滤，按页取全量）。
+
+        批量提交时每天都要查记录，这里做 15 秒进程内缓存；
+        写操作后调用 _invalidate_records() 主动失效。
+        """
+        now = time.time()
+        if (not force and self._all_records is not None
+                and now - self._all_records_ts < RECORD_CACHE_TTL):
+            return self._all_records
+
         records = []
         current = 1
         while True:
@@ -390,7 +403,16 @@ class NewTimesheetClient:
             if len(records) >= total or not page:
                 break
             current += 1
+
+        self._all_records = records
+        self._all_records_ts = now
         return records
+
+    def _invalidate_records(self):
+        """写操作后让记录缓存失效，保证后续读到最新状态。"""
+        self._all_records = None
+        self._all_records_ts = 0.0
+        self._record_cache.clear()
 
     def get_week_existing(self, week_start: str):
         """整周已填工时：返回 {'entries': [{task_id, hours[7], completion_rates[7]}]}"""
@@ -444,17 +466,31 @@ class NewTimesheetClient:
         return records
 
     def _find_record(self, task_id, date_str, force=False):
+        """查某任务某天是否已有记录；force=True 时跳过短缓存直接重取。"""
         key = (task_id, date_str)
         if not force and key in self._record_cache:
             return self._record_cache[key]
-        month = date_str[:7]
         found = None
-        for rec in self.get_month_records(month, task_id=task_id):
-            if str(rec.get('workDate')) == date_str:
+        for rec in self._fetch_all_records(force=force):
+            if (rec.get('wbsTaskId') == task_id
+                    and str(rec.get('workDate')) == date_str):
                 found = rec
                 break
         self._record_cache[key] = found
         return found
+
+    def _upsert_cached_record(self, record):
+        """写成功后把记录同步进内存缓存，避免批量提交时反复拉列表。"""
+        if self._all_records is None:
+            return
+        rid = str(record.get('id'))
+        for idx, rec in enumerate(self._all_records):
+            if str(rec.get('id')) == rid:
+                self._all_records[idx] = {**rec, **record}
+                break
+        else:
+            self._all_records.append(record)
+        self._record_cache[(record.get('wbsTaskId'), str(record.get('workDate')))] = record
 
     # ------------------------------------------------------------------
     # 写工时
@@ -525,9 +561,19 @@ class NewTimesheetClient:
             self._request('POST', '/project/timesheet/submit',
                           json_body={'timesheetIds': [str(record_id)]})
         except NewSystemError as e:
+            self._invalidate_records()
             return {'success': False, 'message': str(e)}
 
-        self._record_cache.pop((task_id, date), None)
+        # 写成功后同步内存缓存：状态变为待审批，后续天数不必重新拉全量
+        self._upsert_cached_record({
+            'id': str(record_id),
+            'wbsTaskId': task_id,
+            'workDate': date,
+            'workHours': hour,
+            'workDesc': work_desc,
+            'completion': completion,
+            'status': 'SUBMITTED',
+        })
         print(f"[OK] 新系统提交工时 task={task_id} date={date} hour={hour} "
               f"id={record_id} status={'update' if existing else 'create'}")
         return {'success': True, 'message': '提交成功', 'record_id': record_id,

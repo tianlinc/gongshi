@@ -98,9 +98,11 @@ else:
     payload['id'] = rid
     payload['workHours'] = 2
     client._request('PUT', '/project/timesheet', json_body=payload)
+    client._invalidate_records()          # 直接调 _request 绕过了客户端缓存失效
     month_rec = client.get_month_existing(d[:7], task_id=t['task_id'])
     print('  修改后回显 ->', month_rec.get(d))
     client._request('DELETE', f'/project/timesheet/{rid}')
+    client._invalidate_records()
     print('  已删除，回显 ->', client.get_month_existing(d[:7], task_id=t['task_id']).get(d))
 
 section('8. Flask 路由（注入登录态）')
