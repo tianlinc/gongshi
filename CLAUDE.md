@@ -125,6 +125,7 @@ The piece that's easy to get wrong: **RDM login requires double-encoding credent
 | `tools/test_end_to_end.py` | 端到端 | 起 `tools/mock_new_system.py`（真解密密码、真校验窗口/重复/状态），走 Flask `/api/login` → `/api/tasks` → `/api/timesheet-month` → `/api/submit-day` 全链路 |
 | `tools/test_ui_smoke.py` | 界面 | 真浏览器（Playwright）跑登录 → 月历渲染 → 切月，断言「窗外」标记数量与「已填」状态不冲突，产出截图到 `tools/screenshots/` |
 | `tools/test_new_client.py` | 联调 | 需 `NEW_TOKEN`，直接打真实系统（只读 + 建草稿后立即删除） |
+| `tools/check_login.py` | 真实账号 | 交互输入账号密码（getpass，不落盘），**只读**跑 登录→窗口→任务→回显；`--mock` 可自测脚本本身 |
 
 CI 的 `unit-tests` job 会跑前两个（每次 push/PR），不参与 `create-release` 的 `needs`。
 界面冒烟依赖 Playwright 浏览器，只在本地按需跑。
