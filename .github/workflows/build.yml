@@ -28,6 +28,22 @@ permissions:
 jobs:
 
   # ==========================================================
+  #  离线回归测试 — 新系统对接层（不联网、不写真实数据）
+  #  new_timesheet_client.py 的窗口校验/任务聚合/提交链路打桩验证
+  # ==========================================================
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install minimal dependencies
+        run: pip install requests pycryptodome
+      - name: Run offline regression tests
+        run: python tools/test_new_client_mock.py
+
+  # ==========================================================
   #  ISCC 编译检查 — 每次 push/PR 到 main 都跑
   #  只编译 setup.iss，不做 PyInstaller 打包，不上传 artifact
   #  编译失败直接阻断，用于在开发阶段尽早发现问题
