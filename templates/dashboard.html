@@ -1050,12 +1050,15 @@
                 const isRdm = entry && entry.rdm;
                 const hour = entry ? entry.hour : 0;
                 const rate = entry ? entry.rate : 0;
-                // 任务计划日期范围外锁定；已填日期锁定
+                // 任务计划日期范围外锁定；已填日期锁定；补填窗口外锁定（服务端必拒）
                 const isBeforePlanStart = planStart && dateStr < planStart;
                 const isAfterPlanEnd = planEnd && dateStr > planEnd;
                 const isOutOfPlanRange = isBeforePlanStart || isAfterPlanEnd;
+                const isOutOfWindow = !!(state.window &&
+                    (dateStr < state.window.earliest || dateStr > state.window.latest));
                 const isRdmLocked = isRdm;
-                const disabled = !isCurrentMonth || isFuture || isOutOfPlanRange || isRdmLocked;
+                const disabled = !isCurrentMonth || isFuture || isOutOfPlanRange
+                                 || isRdmLocked || isOutOfWindow;
                 const isEditable = !disabled;
 
                 const cellCls = [];
@@ -1063,10 +1066,15 @@
                 if (isRestDay && isEditable) cellCls.push('weekend');
                 if (isToday) cellCls.push('today');
                 if (isFuture && isCurrentMonth) cellCls.push('future-disabled');
+                // 已填过的日期优先显示「已填」状态，不再打窗外标记（它本来就不可改）
+                if (isOutOfWindow && isCurrentMonth && !isRdm) cellCls.push('out-of-window');
                 if (isRdm) cellCls.push('filled');
                 if (isEditable) cellCls.push('editable');
 
-                html += `<td class="${cellCls.join(' ')}" data-date="${dateStr}" data-in-month="${isCurrentMonth}">`;
+                const winTitle = (isOutOfWindow && isCurrentMonth && !isRdm)
+                    ? ` title="超出补填窗口：系统只允许填 ${state.window.earliest} ~ ${state.window.latest}"`
+                    : '';
+                html += `<td class="${cellCls.join(' ')}" data-date="${dateStr}" data-in-month="${isCurrentMonth}"${winTitle}>`;
                 // 日期号 + 节假日标记同行
                 const md = dateStr.slice(5);
                 const hInfo = state.holidays[md];
@@ -1144,7 +1152,17 @@
             return;
         }
 
-        // 优先级2：RDM 已填数据统计
+        // 优先级2：整月都在补填窗口外（看历史月份时最常遇到）
+        if (state.window && lastDay < state.window.earliest) {
+            el.style.display = '';
+            el.className = 'calendar-status warn';
+            el.innerHTML = '<i class="bi bi-lock"></i> 本月已超出补填窗口（可填 ' +
+                state.window.earliest + ' ~ ' + state.window.latest +
+                '，最近 ' + state.window.days + ' 天），系统不接受填报';
+            return;
+        }
+
+        // 优先级3：RDM 已填数据统计
         let rdmCount = 0;
         for (const dateStr in state.monthData) {
             if (dateStr < firstDay || dateStr > lastDay) continue;
@@ -1172,7 +1190,7 @@
             return;
         }
 
-        // 优先级3：本月无填写
+        // 优先级4：本月无填写
         el.style.display = '';
         el.className = 'calendar-status';
         el.innerHTML = '<i class="bi bi-calendar"></i> 该任务在本月尚未填写';

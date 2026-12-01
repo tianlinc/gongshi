@@ -123,9 +123,17 @@ The piece that's easy to get wrong: **RDM login requires double-encoding credent
 |------|------|--------|
 | `tools/test_new_client_mock.py` | 单元 | 打桩 `_request`，验证窗口计算、任务聚合去重、草稿+submit、已提交拦截、批量请求次数、驳回后可改 |
 | `tools/test_end_to_end.py` | 端到端 | 起 `tools/mock_new_system.py`（真解密密码、真校验窗口/重复/状态），走 Flask `/api/login` → `/api/tasks` → `/api/timesheet-month` → `/api/submit-day` 全链路 |
+| `tools/test_ui_smoke.py` | 界面 | 真浏览器（Playwright）跑登录 → 月历渲染 → 切月，断言「窗外」标记数量与「已填」状态不冲突，产出截图到 `tools/screenshots/` |
 | `tools/test_new_client.py` | 联调 | 需 `NEW_TOKEN`，直接打真实系统（只读 + 建草稿后立即删除） |
 
 CI 的 `unit-tests` job 会跑前两个（每次 push/PR），不参与 `create-release` 的 `needs`。
+界面冒烟依赖 Playwright 浏览器，只在本地按需跑。
+
+### 补填窗口的界面表达
+
+月历上超出窗口的日期会打 `out-of-window` 类（斜纹底 + 「窗外」角标）并禁用输入；
+**已填过的日期优先显示绿色「已填」**，不会再打窗外标记（本来也不可改），
+避免历史月份整月都是斜纹而看不到回显。
 
 ## License 激活与账号绑定
 

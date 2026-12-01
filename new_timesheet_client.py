@@ -20,6 +20,7 @@ import base64
 import json
 import logging
 import os
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -117,6 +118,7 @@ class NewTimesheetClient:
         self._record_cache = {}      # (task_id, date) -> record，submit_day 内复用
         self._all_records = None     # 全量记录短缓存，避免批量提交时反复拉列表
         self._all_records_ts = 0.0
+        self._records_lock = threading.Lock()   # Flask threaded=True，防并发重复拉取
 
     # ------------------------------------------------------------------
     # 加密 / 登录
@@ -390,23 +392,30 @@ class NewTimesheetClient:
                 and now - self._all_records_ts < RECORD_CACHE_TTL):
             return self._all_records
 
-        records = []
-        current = 1
-        while True:
-            data = self._request('GET', '/project/timesheet/my',
-                                 params={'current': current, 'size': 500})
-            if not isinstance(data, dict):
-                break
-            page = data.get('records') or []
-            records.extend(page)
-            total = int(data.get('total') or 0)
-            if len(records) >= total or not page:
-                break
-            current += 1
+        # 并发请求（Flask threaded=True）只让一个线程去拉，其余等待后复用结果
+        with self._records_lock:
+            now = time.time()
+            if (not force and self._all_records is not None
+                    and now - self._all_records_ts < RECORD_CACHE_TTL):
+                return self._all_records
 
-        self._all_records = records
-        self._all_records_ts = now
-        return records
+            records = []
+            current = 1
+            while True:
+                data = self._request('GET', '/project/timesheet/my',
+                                     params={'current': current, 'size': 500})
+                if not isinstance(data, dict):
+                    break
+                page = data.get('records') or []
+                records.extend(page)
+                total = int(data.get('total') or 0)
+                if len(records) >= total or not page:
+                    break
+                current += 1
+
+            self._all_records = records
+            self._all_records_ts = now
+            return records
 
     def _invalidate_records(self):
         """写操作后让记录缓存失效，保证后续读到最新状态。"""

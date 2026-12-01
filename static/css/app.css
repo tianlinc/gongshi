@@ -1220,6 +1220,26 @@ body {
     opacity: 0.55;
 }
 
+/* 补填窗口外：新系统服务端必拒，整格斜纹标记 + 「窗外」角标，避免用户白填 */
+.month-calendar tbody td.out-of-window {
+    position: relative;
+    background: repeating-linear-gradient(
+        45deg, #fffaf3, #fffaf3 6px, #fff1e0 6px, #fff1e0 12px);
+}
+.month-calendar tbody td.out-of-window::after {
+    content: '窗外';
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    font-size: 10px;
+    line-height: 14px;
+    color: #b26a00;
+    background: #ffe8cc;
+    border: 1px solid #ffd8a8;
+    border-radius: 3px;
+    padding: 0 4px;
+}
+
 /* 日期格内容 */
 .day-header {
     display: flex;
